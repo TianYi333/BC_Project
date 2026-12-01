@@ -65,11 +65,17 @@ const char *my_basename(const char *path);
 
 
 // ================================ 阀门配置（两个独立开关） ================================
-// VALVE_GEN : 6=6代阀，5=5代阀；只决定 Q 表 pipe 相位(var_init.c) 与电机反转点(running_logic.c)
+// VALVE_GEN : 6=6代阀，5=5代阀；只决定 Q 表 pipe 相位(var_init.c)、电机反转点(running_logic.c) 与版本号代际后缀
 // VALVE_TYPE: 2=单体阀(LUB-CTRL-V2.0i)，1=分体阀(LUB-CTRL-V1.0i)；只决定型号与固件版本前缀
 // 两个宏相互独立、可自由组合；升版只改 FW_VER_TAIL
 #define VALVE_GEN               6
 #define VALVE_TYPE              2
+// 代际后缀：随 VALVE_GEN 派生，6代=6、5代=5，追加在版本号尾部
+#if (VALVE_GEN == 5)
+#define FW_VER_GEN              "5"
+#else
+#define FW_VER_GEN              "6"
+#endif
 
 // ================================ 设备配置（可修改） ================================
 #define HMAC_KEY    "0123456789abcdef0123456789abcdef"
@@ -83,8 +89,9 @@ const char *my_basename(const char *path);
 #define FW_VER_PREFIX           "2"
 #endif
 // 版本尾部单体/分体共用：升版只改这一处，单体=2.3.0i，分体=1.3.0i
+// 实际版本 = 前缀 + 尾部 + 代际后缀，例如 6代单体=2.3.0i6，5代单体=2.3.0i5
 #define FW_VER_TAIL             ".3.0i"
-#define DEVICE_FW_VER           FW_VER_PREFIX FW_VER_TAIL
+#define DEVICE_FW_VER           FW_VER_PREFIX FW_VER_TAIL FW_VER_GEN
 #define DOMAIN_NAME             "FACTORY_OIL"
 
 #define INJECTOR_CNT            8
