@@ -1,0 +1,29 @@
+V1.2.2i版说明.txt（LUB-CTRL-V1.0 分体阀多次少供版）
+
+当前版本号：1.2.2i（宏 DEVICE_FW_VER = "1.2.2i"）
+上一版本号：1.2.1i
+日期：2026-11-23
+型号标识：DEVICE_MODEL = "LUB-CTRL-V1.0"（不变）
+
+============================================================
+本版变化（唯一一项）：Q 归零失败联动 OLED 故障图标
+============================================================
+现象：未接电机上电时弹"Q未归零"文字告警，但 OLED 的 Q 故障图标不亮。
+根因：Q 图标绘制条件为 q_model.motor_status != MOTOR_STATUS_READY，
+      而 Q 归零重试失败分支只置 sys_warning 和文字提示，不改 motor_status；
+      q_motor_run_point() 的 g_q_zero_ready 守卫又提前 return，堵死了原本靠
+      "运行失败"间接把 motor_status 置为 OFFLINE 的路径，motor_status 恒为
+      READY(0)，图标条件不成立。
+改动（两处成对 + 一处日志）：
+  1. running_logic.c（约 100-104 行，Q 归零重试全失败分支）：新增
+     main_sys_status.q_model.motor_status = MOTOR_STATUS_OFFLINE; 使文字告警与图标联动。
+  2. oled_page.c（约 608-609 行，Q Model Init 页手动置零成功分支）：在
+     g_q_zero_ready = 1 之后新增 main_sys_status.q_model.motor_status = MOTOR_STATUS_READY;
+     避免图标常亮——现场手动置零成功后图标自动熄灭。
+  3. running_logic.c（约 813 行，Q 归零守卫拒绝日志）：printf 改用 LOG_logic，
+     输出带 [LOG:813] 行号前缀，便于串口定位。
+影响面：仅 OLED 故障图标状态联动；net_comm_task.c 中"电机未就绪拒绝下发"检查
+        当前为整段注释，置 OFFLINE 不会额外拦截 TCP 任务下发。P 电机侧同类
+        修复已在 1.2.1i 完成，本次为 Q 侧对称补齐。
+涉及文件：UserCode/Logic/running_logic.c、UserCode/Logic/oled_page.c、
+          UserCode/Logic/project_config.h（版本号 1.2.1i -> 1.2.2i）

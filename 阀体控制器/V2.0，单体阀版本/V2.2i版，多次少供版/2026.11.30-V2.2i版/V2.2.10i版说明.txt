@@ -1,0 +1,86 @@
+2.2.10i版说明.txt（LUB-CTRL-V2.0i 多次少供版）
+
+当前版本号：2.2.10i（宏 DEVICE_FW_VER = "2.2.10i"）
+上一版本号：2.2.9i
+日期：2026-11-30
+型号标识：DEVICE_MODEL = "LUB-CTRL-V2.0i"（不变）
+
+============================================================
+本版变化（从主工程 2.2.10i 同步，共 6 项；Q 电机自动校准功能不同步）
+============================================================
+【1】修复偶发 FAL 分区读越界（Partition read OOB，ef_kvdb1）
+现象：OTA 升级后手动重启，偶发串口报 [E/FAL] Partition read OOB!
+      part=ef_kvdb1 addr=0xA5A5A5A5 size=128。
+根因：FlashDB 自带 KV 缓存命中路径缺陷：find_kv() 缓存命中调用 read_kv()
+      后不检查返回值；CRC 失败时 read_kv() 不写 kv.addr.value/value_len；
+      get_kv() 中 struct fdb_kv kv 未初始化，残留 0xA5A5A5A5 被当 Flash 地址。
+改动：
+  1. fdb_kvdb.c find_kv() 缓存命中分支：检查 read_kv() 返回值，非 FDB_NO_ERR
+     时清失效缓存、只重置 addr.value/value_len（不 memset 整个结构，避免破坏
+     调用方预设 status），回退 find_kv_no_cache() 全表重查；get_kv() 中
+     struct fdb_kv kv = {0}。
+  2. fal_partition.c / fdb_utils.c / fdb_kvdb.c get_kv()：错误路径追加
+     [TEMP-DIAG] 诊断打印（分区名/addr/size、db/init_ok/oldest_addr、key/value
+     长度），问题定位后可删除；正常路径零开销。
+影响：正常缓存命中行为不变；异常时安全降级而非拿野值越界读 Flash。
+      未改 Modbus 映射、P/Q 相位与反转点、OTA 流程。
+
+【2】OLED 新增「网络设置」单页面（系统设置二级菜单）
+功能：系统设置页新增「网络设置/Network Setup」，一页内编辑 4 项参数：
+      网口IP / 子网掩码 / 网关地址 / 服务器IP（英文 IP/Mask/GW/Server）。
+交互：选择态旋转移动光标('>')、短按进编辑；编辑态前缀变 '*'、旋转调当前段
+      0~255、短按切段、第 4 段短按确认保存（写回 g_net_cfg + net_config_save()
+      落盘）；长按随时返回，未确认修改不写回。配置保存后重启生效。
+竞态：新增 g_net_cfg_ver，配网报文改写 g_net_cfg 时自增；本页打开期间若检测
+      到版本号变化，自动重载最新配置并复位编辑态，防止旧快照覆盖配网结果。
+配套：net_comm_task.c/h 将 g_net_cfg 与 net_config_save() 由 static 改为外部
+      可见；oled_page.c 引入 net_comm_task.h；cn_fonts 补齐网络页所需汉字
+      （子/掩/服/段/切/值/再/辑等）。
+注：本工程 未包含 Q 电机自动校准功能；Q 电机自动校准菜单与引擎未同步。
+
+【3】菜单文案与主工程统一
+系统设置二级菜单中「P型初始化/Q型初始化/P型转速/Q型转速」改名为
+「P电机手动校准/Q电机手动校准/P电机转速/Q电机转速」（中英双语同步），
+与主工程 2.2.10i 显示一致。菜单项由 8 项增至 9 项（新增网络设置）。
+
+【4】分次任务调度：超时丢弃 + 错误码 12 + state_response running_mode
+调度：所有分次批次（含 exec_at==0 立即任务入表时赋当前 Unix 秒为基准）统一
+      「到点执行 + 超 SPLIT_EXEC_TIMEOUT_SEC(10s) 丢弃」；丢弃时上报错误码 12
+      (The split task execution time expired ! (running_mode=%u)) 并回收槽位，
+      失败帧带 sub_index/sub_total。不再按「超时当下状态」细分原因（瞬时值
+      不能代表 10s 内未执行的原因；忙闲状态不上报）。
+报文：state_response 顶层新增 running_mode 字段，上报
+      main_sys_status.running_mode（0=STARTING/1=READY/2=AUTO/3=MONITOR/
+      4=SETTING），单口/全口两种应答同步，按字典序纳入 HMAC 签名原文。
+错误码：错误码 6 描述带 running_mode；错误码 7 去状态值；错误码 10 描述
+      统一为 "The task slot3 is busy !"；error_msg 缓冲 48 -> 96 字节。
+协议文档：以太网通讯协议 V2.9（新增 running_mode 字段说明）。
+
+【5】FlashDB 修复与双语/字库配套一并同步
+本次从主工程同步的 cn_fonts.c/cn_font_gen.py 为超集字库，含网络页、
+菜单改名及 Q 校准相关字形；Q 校准字形仅作数据显示，无菜单入口与引擎，
+不产生 Q 校准功能。
+
+【6】传感器 DI 引脚 GPIO 上下拉：PULLDOWN 改为 NOPULL
+引脚：DO_INPUT_0(PG15) / DO_INPUT_1(PB4)，两路金属接近传感器经 LTV-354T
+      光耦接入；光耦输出侧集电极已由 4.7K 上拉至 +3V3_MCU、发射极接 GND。
+原因：内部下拉（约 40K）与外部 4.7K 上拉分压，静态高电平被压低且白耗电流，
+      无实际作用；改为浮空输入后由上拉电阻兜底，电平更稳。
+改动：Core/Src/gpio.c 中两引脚 GPIO_InitStruct.Pull 由 GPIO_PULLDOWN 改为
+      GPIO_NOPULL；H743_VS_GCC_IDE.ioc 对应 PB4/PG15 的 GPIO_PuPd 同步改写。
+      中断方式 GPIO_MODE_IT_RISING 与软件 SET=触发判据均未改（传感器
+      常开/常闭极性待现场确认，后续如需翻转再另行处理）。
+影响：仅改引脚内部上下拉，不影响 Modbus 映射、P/Q 相位与注油逻辑。
+
+涉及文件：Core/Src/gpio.c、H743_VS_GCC_IDE.ioc（新增第 6 项）
+          UserCode/Drivers/ETH/net_comm_task.c / .h
+          UserCode/Logic/oled_page.c / .h
+          UserCode/Drivers/Oled/cn_fonts.c / cn_font_gen.py
+          UserCode/Third_Party/FlashDB/fdb_kvdb.c / fdb_utils.c
+          UserCode/Third_Party/Fal/fal_partition.c
+          UserCode/Logic/project_config.h（版本号 2.2.9i -> 2.2.10i）
+
+验证：net_comm_task.c、oled_page.c、gpio.c 用真实 arm-none-eabi-gcc
+      -fsyntax-only -std=gnu11 -Wall 检查均 EXIT=0；未做 IDE 全量 Rebuild，
+      需烧录后现场验证网络设置页读写与配网竞态、分次任务超时上报、
+      两路传感器输入电平。
